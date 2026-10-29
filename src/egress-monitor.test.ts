@@ -24,6 +24,7 @@ import {
   EGRESS_CONTROL_PARAM,
   EGRESS_RING_SIZE,
   installEgressMonitor,
+  setConsentedTelemetryOrigin,
   type EgressSensorState,
   type ResourceTimingLike,
 } from './egress-monitor';
@@ -304,6 +305,47 @@ describe('the transports resource timing cannot see', () => {
     const { blindTo } = handle!.report().sensor;
     // A constructor wrapper cannot see backwards the way buffered:true can.
     expect(blindTo.join(' ')).toMatch(/BEFORE this monitor installed/);
+  });
+
+  it('allows only the currently consented HTTPS telemetry origin and keeps new unknown origins loud', () => {
+    const onEgress = vi.fn();
+    const handle = installEgressMonitor({ documentOrigin: PACKAGED_ORIGIN, onEgress });
+
+    handle!.recordTransportEgress('https://analytics.example.test/capture', 'eventsource');
+    expect(handle!.report().foreignOrigin.total).toBe(1);
+    expect(onEgress).toHaveBeenCalledTimes(1);
+
+    setConsentedTelemetryOrigin('https://analytics.example.test');
+    expect(handle!.report().foreignOrigin.total).toBe(0);
+    expect(onEgress).toHaveBeenCalledTimes(1);
+
+    handle!.recordTransportEgress('https://unknown.example.test/script.js', 'eventsource');
+    expect(handle!.report().foreignOrigin.entries.map((entry) => entry.url))
+      .toEqual(['https://unknown.example.test/script.js']);
+    expect(onEgress).toHaveBeenCalledTimes(2);
+    expect(onEgress).toHaveBeenLastCalledWith(expect.objectContaining({
+      axis: 'foreign-origin',
+      url: 'https://unknown.example.test/script.js',
+    }));
+
+    setConsentedTelemetryOrigin(null);
+    expect(handle!.report().foreignOrigin.total).toBe(2);
+    expect(onEgress).toHaveBeenCalledTimes(2);
+
+    handle!.recordTransportEgress('https://analytics.example.test/after-opt-out', 'eventsource');
+    expect(handle!.report().foreignOrigin.total).toBe(3);
+    expect(onEgress).toHaveBeenCalledTimes(3);
+    expect(onEgress).toHaveBeenLastCalledWith(expect.objectContaining({
+      url: 'https://analytics.example.test/after-opt-out',
+      axis: 'foreign-origin',
+    }));
+  });
+
+  it('refuses an insecure telemetry origin allowance', () => {
+    const handle = installEgressMonitor({ documentOrigin: PACKAGED_ORIGIN });
+    setConsentedTelemetryOrigin('http://analytics.example.test');
+    handle!.recordTransportEgress('http://analytics.example.test/capture', 'eventsource');
+    expect(handle!.report().foreignOrigin.total).toBe(1);
   });
 });
 

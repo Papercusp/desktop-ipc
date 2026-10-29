@@ -34,6 +34,7 @@ import {
   resolveIpcOwnerIsContentOrigin,
 } from './config';
 import { installEgressMonitor, _resetEgressMonitorForTests } from './egress-monitor';
+export { setConsentedTelemetryOrigin } from './egress-monitor';
 import { isIpcNotWired, isIpcUnavailable } from './ipc-availability';
 import { IpcEventSource, setNativeEventSourceFallback, _resetIpcEventSourceFallback } from './ipc-event-source';
 import { ipcFetch } from './ipc-fetch';

@@ -427,6 +427,32 @@ export interface EgressMonitorHandle {
 
 let active: EgressMonitorHandle | null = null;
 let sensorState: EgressSensorState = { ...DEFAULT_SENSOR_STATE };
+let consentedTelemetryOrigin: string | null = null;
+let refreshActiveAllowlist: (() => void) | null = null;
+
+function normalizeConsentedTelemetryOrigin(origin: string | null): string | null {
+  if (!origin) return null;
+  try {
+    const parsed = new URL(origin);
+    if (parsed.protocol !== 'https:' || parsed.username || parsed.password || parsed.origin !== origin) return null;
+    return parsed.origin;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Update the one remote origin currently authorized by the enabled desktop
+ * telemetry-config response. It is exact-origin HTTPS only; null or an invalid
+ * value removes the consent-derived allowance. Existing configured allowlists
+ * remain independent.
+ */
+export function setConsentedTelemetryOrigin(origin: string | null): void {
+  const next = normalizeConsentedTelemetryOrigin(origin);
+  if (next === consentedTelemetryOrigin) return;
+  consentedTelemetryOrigin = next;
+  refreshActiveAllowlist?.();
+}
 
 type Ctor = { new (...args: never[]): unknown; prototype: unknown };
 
@@ -484,7 +510,12 @@ export function installEgressMonitor(opts: EgressOptions = {}): EgressMonitorHan
 
   const seen: ResourceTimingLike[] = [];
   const documentOrigin = opts.documentOrigin ?? window.location?.origin;
-  const options: EgressOptions = { ...opts, documentOrigin };
+  const configuredAllowedOrigins = [...(opts.allowedOrigins ?? [])];
+  const combinedAllowedOrigins = (): string[] => [...new Set([
+    ...configuredAllowedOrigins,
+    ...(consentedTelemetryOrigin ? [consentedTelemetryOrigin] : []),
+  ])];
+  const options: EgressOptions = { ...opts, documentOrigin, allowedOrigins: combinedAllowedOrigins() };
   // One high-water mark PER AXIS. A single shared counter would let a burst on
   // one axis suppress announcements on the other, which is the sort of quiet
   // under-reporting this whole file exists to avoid.
@@ -508,6 +539,15 @@ export function installEgressMonitor(opts: EgressOptions = {}): EgressMonitorHan
     }
     reportedForeign = r.foreignOrigin.entries.length;
   };
+
+  const refreshAllowedOrigins = (): void => {
+    options.allowedOrigins = combinedAllowedOrigins();
+    // Entries observed under the previous consent state are history, not new
+    // alerts. Start the high-water mark at the current classification so later
+    // unknown origins still announce normally.
+    reportedForeign = classifyEgress(seen, options, state).foreignOrigin.entries.length;
+  };
+  refreshActiveAllowlist = refreshAllowedOrigins;
 
   const push = (e: ResourceTimingLike): void => {
     seen.push(e);
@@ -602,7 +642,10 @@ export function installEgressMonitor(opts: EgressOptions = {}): EgressMonitorHan
           // Already gone — stop() is idempotent by contract.
         }
       }
-      if (active === handle) active = null;
+      if (active === handle) {
+        active = null;
+        if (refreshActiveAllowlist === refreshAllowedOrigins) refreshActiveAllowlist = null;
+      }
     },
   };
   active = handle;
@@ -804,5 +847,7 @@ export function getEgressReport(): EgressReport | null {
 export function _resetEgressMonitorForTests(): void {
   active?.stop();
   active = null;
+  consentedTelemetryOrigin = null;
+  refreshActiveAllowlist = null;
   sensorState = { ...DEFAULT_SENSOR_STATE };
 }
