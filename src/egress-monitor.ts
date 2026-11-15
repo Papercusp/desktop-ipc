@@ -829,13 +829,16 @@ export async function verifyEgressSensor(
  * Under a custom scheme there is no such URL and the caller must supply one —
  * we will not silently fall back to something that cannot prove anything.
  */
-function defaultControlUrl(): string | null {
-  if (typeof window === 'undefined') return null;
-  const origin = window.location?.origin;
-  const comparable = comparableOrigin(origin);
+/** Resolve a harmless sensor target from an HTTP document, including random-port fixtures. */
+export function egressControlUrl(documentUrl: string | undefined): string | null {
+  const comparable = comparableOrigin(documentUrl);
   // Deliberately NOT under /api/: the control must be impossible to confuse with
   // the escapes it is proving we can see, quite apart from the nonce exclusion.
   return comparable ? `${comparable}/__egress_control__` : null;
+}
+
+function defaultControlUrl(): string | null {
+  return typeof window === 'undefined' ? null : egressControlUrl(window.location?.origin);
 }
 
 /** The live report, or null when no monitor is installed (UNKNOWN, not clean). */

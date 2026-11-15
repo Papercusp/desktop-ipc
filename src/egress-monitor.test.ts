@@ -21,6 +21,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   _resetEgressMonitorForTests,
   classifyEgress,
+  egressControlUrl,
   EGRESS_CONTROL_PARAM,
   EGRESS_RING_SIZE,
   installEgressMonitor,
@@ -59,6 +60,20 @@ const MEASURED_ESCAPES: readonly ResourceTimingLike[] = [
   r(`${ORIGIN}/api/desktop/git-pipeline`, 783, 1816),
   r(`${ORIGIN}/api/desktop/git-pipeline`, 783, 1816),
 ];
+
+describe('egressControlUrl', () => {
+  it('uses the actual HTTP document origin and port without retaining its path or query', () => {
+    expect(egressControlUrl('http://127.0.0.1:49152/reader/?gist=secret#heading'))
+      .toBe('http://127.0.0.1:49152/__egress_control__');
+    expect(egressControlUrl('https://reports.example/reader/'))
+      .toBe('https://reports.example/__egress_control__');
+  });
+
+  it.each([undefined, 'about:blank', 'papercusp://localhost', 'data:text/html,hello', 'invalid'])
+    ('does not invent an HTTP origin for %s', url => {
+      expect(egressControlUrl(url)).toBeNull();
+    });
+});
 
 describe('classifyEgress', () => {
   it('reports zero for a shell whose /api traffic all went over IPC', () => {
