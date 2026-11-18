@@ -52,15 +52,28 @@ export async function* dispatchEndpointStreamHttp<TInput>(
     options.overrideUrl ??
     `${options.baseUrl ?? ''}/api/agent-tools/${toolName.replaceAll(':', '/')}`;
 
-  const res = await fetch(url, {
+  const request = {
     method: 'POST',
-    headers: {
-      'Accept': 'text/event-stream',
-      'Content-Type': 'application/json',
-    },
     body: JSON.stringify(input),
     signal: options.signal,
+  };
+  const send = (accept: string) => fetch(url, {
+    ...request,
+    headers: { Accept: accept, 'Content-Type': 'application/json' },
   });
+  let res = await send('text/event-stream');
+  let unary = false;
+  if (res.status === 406 && res.headers.get('content-type')?.includes('application/json')) {
+    // The projected route rejects non-streaming tools before dispatch and
+    // explicitly offers JSON. Negotiate only that refusal: retrying arbitrary
+    // HTTP/handler failures could execute a mutating tool a second time.
+    const refusal = await res.json().catch(() => null);
+    if (refusal?.error?.code === 'not_acceptable' &&
+        refusal.error.message === 'tool does not stream; retry with Accept: application/json') {
+      res = await send('application/json');
+      unary = true;
+    }
+  }
 
   if (!res.ok) {
     yield {
@@ -68,6 +81,15 @@ export async function* dispatchEndpointStreamHttp<TInput>(
       code: `http_${res.status}`,
       message: `${res.status} ${res.statusText}`,
     };
+    return;
+  }
+  if (unary) {
+    const result = await res.json().catch(() => null);
+    if (!result || !Array.isArray(result.content)) {
+      yield { kind: 'error', code: 'invalid_json_result', message: 'JSON tool response has no content array' };
+      return;
+    }
+    yield { kind: 'done', result };
     return;
   }
   if (!res.body) {

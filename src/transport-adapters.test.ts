@@ -81,6 +81,63 @@ describe('dispatchEndpointStreamHttp', () => {
     expect((events[0] as { data: unknown }).data).toBe('hello');
   });
 
+  it('negotiates a unary JSON result after the explicit pre-dispatch stream refusal', async () => {
+    const result = { content: [{ type: 'text', text: 'original pinned procedure' }], _meta: { format: 'json' } };
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(Response.json({ error: { code: 'not_acceptable',
+        message: 'tool does not stream; retry with Accept: application/json' } }, { status: 406 }))
+      .mockResolvedValueOnce(Response.json(result));
+    vi.stubGlobal('fetch', fetchMock);
+    const { dispatchEndpointStreamHttp } = await import('./http-stream');
+    const controller = new AbortController();
+    const input = { rubricRef: 'pinned-rubric', revision: 1, detail: 'full' };
+    const events = [];
+    for await (const ev of dispatchEndpointStreamHttp('rubrics:get', input,
+      { overrideUrl: '/api/custom/rubric', signal: controller.signal })) events.push(ev);
+    expect(events).toEqual([{ kind: 'done', result }]);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    for (const [url, request] of fetchMock.mock.calls) {
+      expect(url).toBe('/api/custom/rubric');
+      expect(request.method).toBe('POST');
+      expect(request.body).toBe(JSON.stringify(input));
+      expect(request.signal).toBe(controller.signal);
+    }
+    expect(fetchMock.mock.calls.map(([, request]) => request.headers.Accept))
+      .toEqual(['text/event-stream', 'application/json']);
+  });
+
+  it.each([
+    { body: { error: { code: 'not_acceptable', message: 'Unrelated refusal' } }, status: 406 },
+    { body: { error: { code: 'handler_error', message: 'tool does not stream; retry with Accept: application/json' } }, status: 406 },
+    { body: { error: { code: 'not_acceptable', message: 'tool does not stream; retry with Accept: application/json' } }, status: 500 },
+  ])('does not repeat unrelated failures ($status, $body.error.code)', async ({ body, status }) => {
+    const fetchMock = vi.fn(async () => Response.json(body, { status }));
+    vi.stubGlobal('fetch', fetchMock);
+    const { dispatchEndpointStreamHttp } = await import('./http-stream');
+    const events = [];
+    for await (const ev of dispatchEndpointStreamHttp('a:b', {})) events.push(ev);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(events).toEqual([{ kind: 'error', code: `http_${status}`, message: expect.any(String) }]);
+  });
+
+  it.each([
+    { status: 403, body: { error: { code: 'unauthorized', message: 'Forbidden' } }, code: 'http_403' },
+    { status: 406, body: { error: { code: 'not_acceptable',
+      message: 'tool does not stream; retry with Accept: application/json' } }, code: 'http_406' },
+    { status: 200, body: { revision: 1 }, code: 'invalid_json_result' },
+  ])('terminates after unsuccessful JSON negotiation ($code)', async ({ status, body, code }) => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(Response.json({ error: { code: 'not_acceptable',
+        message: 'tool does not stream; retry with Accept: application/json' } }, { status: 406 }))
+      .mockResolvedValueOnce(Response.json(body, { status }));
+    vi.stubGlobal('fetch', fetchMock);
+    const { dispatchEndpointStreamHttp } = await import('./http-stream');
+    const events = [];
+    for await (const ev of dispatchEndpointStreamHttp('a:b', {})) events.push(ev);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(events).toEqual([{ kind: 'error', code, message: expect.any(String) }]);
+  });
+
   it('yields http error on non-2xx', async () => {
     vi.stubGlobal('fetch', vi.fn(async () =>
       new Response('forbidden', { status: 403, statusText: 'Forbidden' }),
