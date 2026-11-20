@@ -61,6 +61,7 @@ export async function* dispatchEndpointStreamHttp<TInput>(
     ...request,
     headers: { Accept: accept, 'Content-Type': 'application/json' },
   });
+  // notify-classification: {"id":"libs/generic/desktop-ipc/src/http-stream.ts#<module>/dispatchEndpointStreamHttp:a7483599714da4fe5449:1","classification":"safe-to-lose","reason":"Awaited HTTP request/response attempt, not a notification delivery: fetch rejection or a yielded HTTP error stays with the current iterator caller. No delivery acknowledgement or background retry is promised."}
   let res = await send('text/event-stream');
   let unary = false;
   if (res.status === 406 && res.headers.get('content-type')?.includes('application/json')) {
@@ -70,6 +71,7 @@ export async function* dispatchEndpointStreamHttp<TInput>(
     const refusal = await res.json().catch(() => null);
     if (refusal?.error?.code === 'not_acceptable' &&
         refusal.error.message === 'tool does not stream; retry with Accept: application/json') {
+      // notify-classification: {"id":"libs/generic/desktop-ipc/src/http-stream.ts#<module>/dispatchEndpointStreamHttp:6cf87b235738dbfb6331:1","classification":"safe-to-lose","reason":"Awaited JSON negotiation attempt after an explicit pre-dispatch stream refusal. Its result/error remains with the iterator caller; unrelated handler failures are never retried and no notification delivery is acknowledged."}
       res = await send('application/json');
       unary = true;
     }
